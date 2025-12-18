@@ -27,3 +27,11 @@ export const forgotPasswordLimiter = rateLimit({
   message: { message: 'Too many reset requests. Please try again later.' }
 });
 
+export const resendVerificationLimiter = rateLimit({
+  windowMs,
+  max: env.rateLimitMaxAttempts * 2,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many verification requests. Please try again later.' }
+});
+

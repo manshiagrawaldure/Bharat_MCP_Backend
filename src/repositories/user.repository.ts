@@ -73,3 +73,9 @@ export const resetLoginAttempts = (id: string) =>
 export const setLastLoginAt = (id: string, date: Date) =>
   User.findByIdAndUpdate(id, { lastLoginAt: date }, { new: true }).exec();
 
+export const updateProfile = (id: string, updates: Partial<IUser>) =>
+  User.findByIdAndUpdate(id, updates, { new: true }).exec();
+
+export const softDeleteUser = (id: string) =>
+  User.findByIdAndUpdate(id, { isActive: false }, { new: true }).exec();
+

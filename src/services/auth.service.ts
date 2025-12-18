@@ -4,12 +4,17 @@ import {
   RefreshDto,
   VerifyEmailDto,
   ForgotPasswordDto,
-  ResetPasswordDto
+  ResetPasswordDto,
+  ResendVerificationDto,
+  ChangePasswordDto,
+  UpdateProfileDto,
+  DeleteAccountDto
 } from '../dtos/auth.dto';
 import {
   RegisterResult,
   LoginResult,
-  SimpleMessage
+  SimpleMessage,
+  MeResult
 } from '../interfaces/auth';
 import {
   findByEmail,
@@ -24,7 +29,9 @@ import {
   clearVerificationToken,
   setResetToken,
   clearResetTokenAndPassword,
-  setLastLoginAt
+  setLastLoginAt,
+  updateProfile,
+  softDeleteUser
 } from '../repositories/user.repository';
 import { hashPassword, comparePassword } from '../utils/passwords';
 import { randomToken, sha256 } from '../utils/crypto';
@@ -162,7 +169,11 @@ export class AuthService {
     const expiry = addHours(env.passwordResetExpiryHours);
     await setResetToken(user.id, hashed, expiry);
     await sendPasswordResetEmail(user.email, token);
-    return { message: 'If that email exists, a reset link has been sent' };
+    const exposeReset = env.nodeEnv === 'development' || process.env.EXPOSE_RESET_IN_RESPONSE === 'true';
+    return {
+      message: 'If that email exists, a reset link has been sent',
+      ...(exposeReset ? { resetToken: token } : {})
+    };
   }
 
   async resetPassword(input: ResetPasswordDto): Promise<SimpleMessage> {
@@ -194,6 +205,99 @@ export class AuthService {
       }
     }
     return { message: 'Logged out' };
+  }
+
+  async resendVerification(input: ResendVerificationDto): Promise<SimpleMessage> {
+    const user = await findByEmail(input.email);
+    if (!user) return { message: 'If that email exists, a verification link has been sent' };
+    if (user.isEmailVerified) return { message: 'Email already verified' };
+
+    const token = randomToken(32);
+    const tokenHash = sha256(token);
+    const expiry = addHours(env.emailVerificationExpiryHours);
+    await setVerificationToken(user.id, tokenHash, expiry);
+    await sendVerificationEmail(user.email, token);
+    const exposeVerification =
+      env.nodeEnv === 'development' || process.env.EXPOSE_VERIFICATION_IN_RESPONSE === 'true';
+    return {
+      message: 'Verification link sent',
+      ...(exposeVerification ? { verificationToken: token } : {})
+    };
+  }
+
+  async changePassword(userId: string, input: ChangePasswordDto): Promise<SimpleMessage> {
+    const user = await findById(userId);
+    if (!user) throw new Error('User not found');
+    const ok = await comparePassword(input.currentPassword, user.password);
+    if (!ok) throw new Error('Invalid current password');
+
+    const newHash = await hashPassword(input.newPassword);
+    await clearResetTokenAndPassword(user.id, newHash);
+
+    const blockSeconds = expiryToSeconds(env.jwtRefreshExpiry);
+    await tokenStore.blockUserTokens(user.id, blockSeconds);
+
+    return { message: 'Password changed. Please login again.' };
+  }
+
+  async me(userId: string): Promise<MeResult> {
+    const user = await findById(userId);
+    if (!user) throw new Error('User not found');
+    return {
+      id: user.id,
+      email: user.email,
+      phone: user.phone,
+      role: user.role,
+      isEmailVerified: user.isEmailVerified,
+      isActive: user.isActive,
+      lastLoginAt: user.lastLoginAt,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt
+    };
+  }
+
+  async updateProfile(userId: string, input: UpdateProfileDto): Promise<SimpleMessage> {
+    const user = await findById(userId);
+    if (!user) throw new Error('User not found');
+
+    const updates: any = {};
+
+    if (input.phone && input.phone !== user.phone) {
+      const existingPhone = await findByPhone(input.phone);
+      if (existingPhone && existingPhone.id !== userId) throw new Error('Phone already in use');
+      updates.phone = input.phone;
+    }
+
+    if (!Object.keys(updates).length) {
+      return { message: 'No changes applied' };
+    }
+
+    await updateProfile(userId, updates);
+    return { message: 'Profile updated' };
+  }
+
+  async deleteAccount(
+    userId: string,
+    input: DeleteAccountDto,
+    accessJti?: string,
+    accessExp?: number
+  ): Promise<SimpleMessage> {
+    const user = await findById(userId);
+    if (!user) throw new Error('User not found');
+    const ok = await comparePassword(input.password, user.password);
+    if (!ok) throw new Error('Invalid password');
+
+    await softDeleteUser(userId);
+
+    const blockSeconds = expiryToSeconds(env.jwtRefreshExpiry);
+    await tokenStore.blockUserTokens(userId, blockSeconds);
+
+    if (accessJti && accessExp) {
+      const ttl = secondsUntil(accessExp * 1000);
+      await tokenStore.blacklistToken(accessJti, ttl);
+    }
+
+    return { message: 'Account deleted' };
   }
 }
 

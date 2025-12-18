@@ -27,3 +27,15 @@ export interface SimpleMessage {
   message: string;
 }
 
+export interface MeResult {
+  id: string;
+  email: string;
+  phone: string;
+  role: Role;
+  isEmailVerified: boolean;
+  isActive: boolean;
+  lastLoginAt: Date | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+

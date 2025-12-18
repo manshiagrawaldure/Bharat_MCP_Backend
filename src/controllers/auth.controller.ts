@@ -26,8 +26,12 @@ export const login = async (req: Request, res: Response) => {
         path: '/api/auth/refresh',
         maxAge: 30 * 24 * 60 * 60 * 1000 // align with refresh expiry default 30d
       });
-      delete result.refreshToken;
-      delete result.refreshJti;
+      // For temporary testing: keep refresh token in response when explicitly allowed
+      const exposeRefresh = env.nodeEnv === 'development' || process.env.EXPOSE_REFRESH_IN_RESPONSE === 'true';
+      if (!exposeRefresh) {
+        delete result.refreshToken;
+        delete result.refreshJti;
+      }
     }
     return res.status(200).json(result);
   } catch (err: any) {
@@ -97,6 +101,70 @@ export const logout = async (req: Request, res: Response) => {
     return res.status(200).json(result);
   } catch (err: any) {
     return res.status(200).json({ message: 'Logged out' });
+  }
+};
+
+export const resendVerification = async (req: Request, res: Response) => {
+  try {
+    const result = await authService.resendVerification(req.body);
+    return res.status(200).json(result);
+  } catch (err: any) {
+    return res.status(400).json({ message: err.message || 'Resend failed' });
+  }
+};
+
+export const changePassword = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
+    const result = await authService.changePassword(req.user.id, req.body);
+    // Clear refresh cookie; client must log in again
+    res.clearCookie(env.refreshCookieName, {
+      httpOnly: true,
+      secure: env.cookieSecure,
+      sameSite: env.cookieSameSite,
+      domain: env.cookieDomain,
+      path: '/api/auth/refresh'
+    });
+    return res.status(200).json(result);
+  } catch (err: any) {
+    return res.status(400).json({ message: err.message || 'Change password failed' });
+  }
+};
+
+export const me = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
+    const result = await authService.me(req.user.id);
+    return res.status(200).json(result);
+  } catch (err: any) {
+    return res.status(400).json({ message: err.message || 'Fetch failed' });
+  }
+};
+
+export const updateProfile = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
+    const result = await authService.updateProfile(req.user.id, req.body);
+    return res.status(200).json(result);
+  } catch (err: any) {
+    return res.status(400).json({ message: err.message || 'Update failed' });
+  }
+};
+
+export const deleteAccount = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
+    const result = await authService.deleteAccount(req.user.id, req.body, req.auth?.jti, req.auth?.exp);
+    res.clearCookie(env.refreshCookieName, {
+      httpOnly: true,
+      secure: env.cookieSecure,
+      sameSite: env.cookieSameSite,
+      domain: env.cookieDomain,
+      path: '/api/auth/refresh'
+    });
+    return res.status(200).json(result);
+  } catch (err: any) {
+    return res.status(400).json({ message: err.message || 'Delete failed' });
   }
 };
 
